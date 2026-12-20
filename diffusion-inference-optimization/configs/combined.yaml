@@ -1,0 +1,19 @@
+# Meilleure combinaison (fp16 + DPM++ 25 steps + SDPA + compile) : a ajuster apres les experiences
+name: combined
+model: stable-diffusion-v1-5/stable-diffusion-v1-5
+device: auto            # auto | cpu | cuda
+dtype: float16                # float32 | float16 | bfloat16
+steps: 25
+scheduler: dpmpp_2m           # default | dpmpp_2m | unipc | euler_a | lcm
+guidance_scale: 7.5
+height: 512
+width: 512
+attention: sdpa           # default (attention classique, SANS SDPA) | sdpa | xformers | slicing
+compile: true
+quantization: none        # none | int8
+lora: none                # none | latent-consistency/lcm-lora-sdv1-5
+vae_slicing: false
+cpu_offload: false
+seed_base: 0
+n_prompts: 30           # reduire (ex: 10) sur CPU
+warmup_runs: 2

@@ -1,0 +1,202 @@
+[
+  {
+    "id": 0,
+    "category": "paysage",
+    "prompt": "A futuristic city at sunset, highly detailed, cinematic lighting"
+  },
+  {
+    "id": 1,
+    "category": "paysage",
+    "prompt": "A misty mountain valley at dawn with a small wooden cabin"
+  },
+  {
+    "id": 2,
+    "category": "paysage",
+    "prompt": "A tropical beach with turquoise water and palm trees, aerial view"
+  },
+  {
+    "id": 3,
+    "category": "paysage",
+    "prompt": "A snowy forest at night under the northern lights"
+  },
+  {
+    "id": 4,
+    "category": "paysage",
+    "prompt": "A desert canyon at golden hour, wide angle photograph"
+  },
+  {
+    "id": 5,
+    "category": "paysage",
+    "prompt": "A medieval castle on a cliff above the sea during a storm"
+  },
+  {
+    "id": 6,
+    "category": "paysage",
+    "prompt": "A serene rice terrace landscape after the rain, morning fog"
+  },
+  {
+    "id": 7,
+    "category": "portrait",
+    "prompt": "Portrait of an old fisherman with a weathered face, soft natural light"
+  },
+  {
+    "id": 8,
+    "category": "portrait",
+    "prompt": "A young woman with curly hair reading in a sunlit cafe, oil painting"
+  },
+  {
+    "id": 9,
+    "category": "portrait",
+    "prompt": "A astronaut standing on Mars looking at the horizon, photorealistic"
+  },
+  {
+    "id": 10,
+    "category": "portrait",
+    "prompt": "A smiling child holding a red balloon in a park, film photography"
+  },
+  {
+    "id": 11,
+    "category": "portrait",
+    "prompt": "A wise elderly wizard with a long white beard, fantasy illustration"
+  },
+  {
+    "id": 12,
+    "category": "portrait",
+    "prompt": "A street musician playing violin in the rain, cinematic"
+  },
+  {
+    "id": 13,
+    "category": "portrait",
+    "prompt": "A close-up portrait of a samurai in traditional armor, dramatic shadows"
+  },
+  {
+    "id": 14,
+    "category": "animaux",
+    "prompt": "A red fox sitting in a snowy field, wildlife photography"
+  },
+  {
+    "id": 15,
+    "category": "animaux",
+    "prompt": "A golden retriever puppy playing in autumn leaves"
+  },
+  {
+    "id": 16,
+    "category": "animaux",
+    "prompt": "A colorful parrot on a tropical branch, macro photograph"
+  },
+  {
+    "id": 17,
+    "category": "animaux",
+    "prompt": "A majestic lion resting on a rock at sunrise"
+  },
+  {
+    "id": 18,
+    "category": "animaux",
+    "prompt": "A white owl flying through a dark forest, dramatic lighting"
+  },
+  {
+    "id": 19,
+    "category": "animaux",
+    "prompt": "A cat sleeping on a pile of books next to a window"
+  },
+  {
+    "id": 20,
+    "category": "animaux",
+    "prompt": "A herd of elephants crossing a river at sunset, wide shot"
+  },
+  {
+    "id": 21,
+    "category": "objets",
+    "prompt": "A steaming cup of coffee on a wooden table, shallow depth of field"
+  },
+  {
+    "id": 22,
+    "category": "objets",
+    "prompt": "A vintage typewriter on a desk, warm lighting, detailed"
+  },
+  {
+    "id": 23,
+    "category": "objets",
+    "prompt": "A bowl of fresh fruit on a marble kitchen counter, studio photo"
+  },
+  {
+    "id": 24,
+    "category": "objets",
+    "prompt": "A pair of red sneakers on a white background, product photo"
+  },
+  {
+    "id": 25,
+    "category": "objets",
+    "prompt": "An antique pocket watch with intricate gears, macro shot"
+  },
+  {
+    "id": 26,
+    "category": "objets",
+    "prompt": "A glass bottle with a tiny ship inside, on a beach"
+  },
+  {
+    "id": 27,
+    "category": "objets",
+    "prompt": "A stack of colorful macarons on a porcelain plate, soft daylight"
+  },
+  {
+    "id": 28,
+    "category": "art_style",
+    "prompt": "A watercolor painting of a Moroccan market in Marrakech"
+  },
+  {
+    "id": 29,
+    "category": "art_style",
+    "prompt": "A cyberpunk street with neon signs and rain, digital art"
+  },
+  {
+    "id": 30,
+    "category": "art_style",
+    "prompt": "A minimalist poster of a lighthouse, flat vector style"
+  },
+  {
+    "id": 31,
+    "category": "art_style",
+    "prompt": "A surreal landscape with floating islands, in the style of Salvador Dali"
+  },
+  {
+    "id": 32,
+    "category": "art_style",
+    "prompt": "A pencil sketch of the Hassan II Mosque in Casablanca"
+  },
+  {
+    "id": 33,
+    "category": "art_style",
+    "prompt": "A steampunk airship above a Victorian city, concept art"
+  },
+  {
+    "id": 34,
+    "category": "complexe",
+    "prompt": "A busy futuristic train station with crowds, signs and reflections on the floor"
+  },
+  {
+    "id": 35,
+    "category": "complexe",
+    "prompt": "A cozy library with towering bookshelves, a fireplace and a sleeping cat"
+  },
+  {
+    "id": 36,
+    "category": "complexe",
+    "prompt": "A robot chef cooking in a modern kitchen, steam rising from pans"
+  },
+  {
+    "id": 37,
+    "category": "complexe",
+    "prompt": "A bustling night market with lanterns, food stalls and people"
+  },
+  {
+    "id": 38,
+    "category": "complexe",
+    "prompt": "An underwater city with glowing buildings and schools of fish"
+  },
+  {
+    "id": 39,
+    "category": "complexe",
+    "prompt": "A spaceship interior with control panels, holograms and two pilots"
+  }
+]
