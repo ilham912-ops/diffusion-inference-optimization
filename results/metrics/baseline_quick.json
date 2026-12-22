@@ -1,0 +1,20 @@
+{
+  "config": {
+    "name": "baseline",
+    "model_id": "stable-diffusion-v1-5/stable-diffusion-v1-5",
+    "height": 512,
+    "width": 512,
+    "steps": 50,
+    "guidance_scale": 7.5,
+    "seed": 42,
+    "num_prompts": 3
+  },
+  "device": "cuda",
+  "gpu_name": "Tesla T4",
+  "n_images": 3,
+  "latency_mean_s": 7.8850676333332785,
+  "latency_min_s": 7.830398529999911,
+  "latency_max_s": 7.94910550499992,
+  "throughput_img_s": 0.1268219939893232,
+  "peak_vram_gb": 2.6127066612243652
+}

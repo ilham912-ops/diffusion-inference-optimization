@@ -1,0 +1,4 @@
+prompt_id,latency_s,image_path
+1,7.830398529999911,/content/diffusion-inference-optimization/results/images/baseline_prompt_01.png
+2,7.875698865000004,/content/diffusion-inference-optimization/results/images/baseline_prompt_02.png
+3,7.94910550499992,/content/diffusion-inference-optimization/results/images/baseline_prompt_03.png
