@@ -37,9 +37,8 @@ def log_run(cfg: dict, result: dict, images=None) -> None:
         metrics = {}
 
         for key, value in result.items():
-            if isinstance(value, (int, float)):
-                if value is not None:
-                    metrics[key] = float(value)
+            if isinstance(value, (int, float)) and value is not None:
+               metrics[key] = float(value)
 
         if metrics:
             mlflow.log_metrics(metrics)
