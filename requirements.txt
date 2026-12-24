@@ -16,3 +16,4 @@ uvicorn
 torchmetrics
 lpips
 scikit-image
+psutil

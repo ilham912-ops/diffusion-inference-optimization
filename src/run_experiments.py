@@ -9,6 +9,7 @@ from pathlib import Path
 from src.benchmark import run_benchmark
 from src.pipeline import load_pipeline
 from src.utils import ROOT, load_config, load_prompts
+
 FIELDS = [
     "timestamp",
     "config",

@@ -16,34 +16,28 @@ def log_run(cfg: dict, result: dict, images=None) -> None:
     tracking_db = ROOT / "results" / "mlflow.db"
     tracking_db.parent.mkdir(parents=True, exist_ok=True)
 
-    mlflow.set_tracking_uri(
-        f"sqlite:///{tracking_db.as_posix()}"
-    )
-
-    mlflow.set_experiment("diffusion-inference-optimization")
+    mlflow.set_tracking_uri(f"sqlite:///{tracking_db.as_posix()}")
+    mlflow.set_experiment("diffusion-inference")
 
     with mlflow.start_run(run_name=cfg["name"]):
-
-        # Enregistrement des paramètres
         params = {
             key: str(value)
             for key, value in cfg.items()
             if value is not None
         }
 
-        mlflow.log_params(params)
+        if params:
+            mlflow.log_params(params)
 
-        # Enregistrement des métriques numériques
-        metrics = {}
-
-        for key, value in result.items():
-            if isinstance(value, (int, float)) and value is not None:
-               metrics[key] = float(value)
+        metrics = {
+            key: float(value)
+            for key, value in result.items()
+            if isinstance(value, (int, float)) and value is not None
+        }
 
         if metrics:
             mlflow.log_metrics(metrics)
 
-        # Enregistrement des images comme artefacts
         if images:
             with tempfile.TemporaryDirectory() as temp_dir:
                 temp_path = Path(temp_dir)
@@ -53,7 +47,7 @@ def log_run(cfg: dict, result: dict, images=None) -> None:
                     image.save(image_path)
 
                 mlflow.log_artifacts(
-                    temp_dir,
+                    str(temp_path),
                     artifact_path="generated_images",
                 )
 

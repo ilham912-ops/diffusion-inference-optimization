@@ -1,3 +1,4 @@
+
 """Mesure de la latence, du débit et de la mémoire."""
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ import time
 from pathlib import Path
 
 from src.pipeline import generate
-from src.utils import percentile
+from src.utils import get_device, percentile
 
 
 def compute_latency_stats(times: list[float]) -> dict:
@@ -27,20 +28,29 @@ def compute_latency_stats(times: list[float]) -> dict:
 
 
 def peak_ram_gb() -> float | None:
-    """Retourne une estimation de la mémoire du processus en Go."""
+    """Retourne une estimation de la mémoire RAM du processus."""
     try:
         import resource
 
-        # ru_maxrss est exprimé en Ko sous Linux.
-        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+        peak = resource.getrusage(
+            resource.RUSAGE_SELF
+        ).ru_maxrss
+
+        # Linux : ru_maxrss est exprimé en Ko.
+        # macOS : ru_maxrss est exprimé en octets.
+        import sys
+
+        if sys.platform == "darwin":
+            return peak / (1024**3)
+
+        return peak / 1e6
 
     except (ImportError, AttributeError):
         try:
             import psutil
 
             process = psutil.Process()
-            # Sous Windows, il s'agit de la RAM actuelle, pas du pic historique.
-            return process.memory_info().rss / 1e9
+            return process.memory_info().rss / (1024**3)
 
         except ImportError:
             return None
@@ -60,16 +70,23 @@ def run_benchmark(
     import torch
 
     if not prompts:
-        raise ValueError("Aucun prompt fourni pour le benchmark.")
+        raise ValueError(
+            "Aucun prompt fourni pour le benchmark."
+        )
 
-    device = str(cfg.get("device", "cuda")).lower()
+    device = str(get_device(cfg["device"]))
     use_cuda = device.startswith("cuda") and torch.cuda.is_available()
 
     warmup_runs = int(cfg.get("warmup_runs", 1))
 
     # Warm-up
     for _ in range(warmup_runs):
-        generate(pipe, prompts[0], cfg, seed=10_000)
+        generate(
+            pipe,
+            prompts[0],
+            cfg,
+            seed=10_000,
+        )
 
     if use_cuda:
         torch.cuda.synchronize()
@@ -84,9 +101,11 @@ def run_benchmark(
     times = []
     images = []
 
-    seed_base = int(cfg.get("seed_base", cfg.get("seed", 42)))
+    seed_base = int(
+        cfg.get("seed_base", cfg.get("seed", 42))
+    )
 
-    for i, prompt in enumerate(prompts):
+    for index, prompt in enumerate(prompts):
         if use_cuda:
             torch.cuda.synchronize()
 
@@ -96,7 +115,7 @@ def run_benchmark(
             pipe,
             prompt,
             cfg,
-            seed=seed_base + i,
+            seed=seed_base + index,
         )
 
         if use_cuda:
@@ -108,19 +127,24 @@ def run_benchmark(
         images.append(image)
 
         if output_dir is not None:
-            image.save(output_dir / f"{i:03d}.png")
+            image.save(output_dir / f"{index:03d}.png")
 
-        print(f"Image {i + 1}/{len(prompts)} : {elapsed:.2f} s")
+        print(
+            f"Image {index + 1}/{len(prompts)} : "
+            f"{elapsed:.2f} s"
+        )
+
+    peak_vram = (
+        torch.cuda.max_memory_allocated() / (1024**3)
+        if use_cuda
+        else None
+    )
 
     result = {
         "config": cfg["name"],
         "n_images": len(prompts),
         **compute_latency_stats(times),
-        "peak_vram_gb": (
-            torch.cuda.max_memory_allocated() / 1e9
-            if use_cuda
-            else None
-        ),
+        "peak_vram_gb": peak_vram,
         "peak_ram_gb": peak_ram_gb(),
     }
 
