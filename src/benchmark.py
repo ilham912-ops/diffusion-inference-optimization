@@ -1,61 +1,129 @@
-"""Execute une ou plusieurs configurations et ajoute les resultats a results/metrics.csv.
+"""Mesure de la latence, du débit et de la mémoire."""
 
-Exemple : python -m src.run_experiments --configs configs/baseline.yaml --n-prompts 10
-(Le suivi MLflow sera ajoute a l'etape 3.)
-"""
 from __future__ import annotations
 
-import argparse
-import csv
 import gc
-from datetime import datetime
+import statistics
+import time
 from pathlib import Path
 
-from src.benchmark import run_benchmark
-from src.pipeline import load_pipeline
-from src.utils import ROOT, load_config, load_prompts
-
-FIELDS = ["timestamp", "config", "n_images", "latency_mean_s", "latency_p95_s", "latency_std_s",
-          "throughput_img_s", "peak_vram_gb", "peak_ram_gb"]
+from src.pipeline import generate
+from src.utils import percentile
 
 
-def append_row(csv_path: str | Path, result: dict) -> None:
-    csv_path = Path(csv_path)
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    new = not csv_path.exists()
-    row = {"timestamp": datetime.now().isoformat(timespec="seconds"), **result}
-    with open(csv_path, "a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        if new:
-            w.writeheader()
-        w.writerow(row)
+def compute_latency_stats(times: list[float]) -> dict:
+    """Calcule les statistiques de latence et le débit."""
+    if not times:
+        raise ValueError("La liste des temps est vide.")
+
+    mean = statistics.fmean(times)
+
+    return {
+        "latency_mean_s": mean,
+        "latency_p95_s": percentile(times, 95),
+        "latency_std_s": statistics.pstdev(times),
+        "throughput_img_s": 1.0 / mean if mean > 0 else 0.0,
+    }
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--configs", nargs="+", required=True)
-    ap.add_argument("--n-prompts", type=int, default=None)
-    ap.add_argument("--out", default=str(ROOT / "results"))
-    args = ap.parse_args()
-    out = Path(args.out)
+def peak_ram_gb() -> float | None:
+    """Retourne une estimation de la mémoire du processus en Go."""
+    try:
+        import resource
 
-    for path in args.configs:
-        cfg = load_config(path)
-        if args.n_prompts:
-            cfg["n_prompts"] = args.n_prompts
-        print(f"=== {cfg['name']} ({cfg['n_prompts']} prompts) ===")
-        pipe = load_pipeline(cfg)
-        result, _ = run_benchmark(pipe, cfg, load_prompts(n=cfg["n_prompts"]), save_dir=out / "images")
-        append_row(out / "metrics.csv", result)
-        print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in result.items()})
-        del pipe
-        gc.collect()
+        # ru_maxrss est exprimé en Ko sous Linux.
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+
+    except (ImportError, AttributeError):
         try:
-            import torch
-            torch.cuda.empty_cache()
+            import psutil
+
+            process = psutil.Process()
+            # Sous Windows, il s'agit de la RAM actuelle, pas du pic historique.
+            return process.memory_info().rss / 1e9
+
         except ImportError:
-            pass
+            return None
 
 
-if __name__ == "__main__":
-    main()
+def run_benchmark(
+    pipe,
+    cfg: dict,
+    prompts: list[str],
+    save_dir: str | Path | None = None,
+):
+    """
+    Exécute un warm-up puis mesure chaque génération.
+
+    Retourne un tuple : (résultats, images).
+    """
+    import torch
+
+    if not prompts:
+        raise ValueError("Aucun prompt fourni pour le benchmark.")
+
+    device = str(cfg.get("device", "cuda")).lower()
+    use_cuda = device.startswith("cuda") and torch.cuda.is_available()
+
+    warmup_runs = int(cfg.get("warmup_runs", 1))
+
+    # Warm-up
+    for _ in range(warmup_runs):
+        generate(pipe, prompts[0], cfg, seed=10_000)
+
+    if use_cuda:
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+
+    output_dir = None
+
+    if save_dir is not None:
+        output_dir = Path(save_dir) / cfg["name"]
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    times = []
+    images = []
+
+    seed_base = int(cfg.get("seed_base", cfg.get("seed", 42)))
+
+    for i, prompt in enumerate(prompts):
+        if use_cuda:
+            torch.cuda.synchronize()
+
+        start = time.perf_counter()
+
+        image = generate(
+            pipe,
+            prompt,
+            cfg,
+            seed=seed_base + i,
+        )
+
+        if use_cuda:
+            torch.cuda.synchronize()
+
+        elapsed = time.perf_counter() - start
+
+        times.append(elapsed)
+        images.append(image)
+
+        if output_dir is not None:
+            image.save(output_dir / f"{i:03d}.png")
+
+        print(f"Image {i + 1}/{len(prompts)} : {elapsed:.2f} s")
+
+    result = {
+        "config": cfg["name"],
+        "n_images": len(prompts),
+        **compute_latency_stats(times),
+        "peak_vram_gb": (
+            torch.cuda.max_memory_allocated() / 1e9
+            if use_cuda
+            else None
+        ),
+        "peak_ram_gb": peak_ram_gb(),
+    }
+
+    gc.collect()
+
+    return result, images

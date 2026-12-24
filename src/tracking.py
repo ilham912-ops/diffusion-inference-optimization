@@ -1,55 +1,61 @@
-"""Metriques de qualite : CLIP score, LPIPS, SSIM (calculees sur CPU pour ne pas fausser la VRAM)."""
+"""Suivi des expériences avec MLflow."""
+
 from __future__ import annotations
 
-import numpy as np
+import tempfile
+from pathlib import Path
+
+import mlflow
+
+from src.utils import ROOT
 
 
-def ssim_score(img, ref) -> float:
-    """Similarite structurelle entre deux images PIL de meme taille (1 = identiques)."""
-    from skimage.metrics import structural_similarity
-    a, b = np.asarray(img.convert("RGB")), np.asarray(ref.convert("RGB"))
-    return float(structural_similarity(a, b, channel_axis=2, data_range=255))
+def log_run(cfg: dict, result: dict, images=None) -> None:
+    """Enregistre la configuration, les métriques et les images dans MLflow."""
 
+    tracking_db = ROOT / "results" / "mlflow.db"
+    tracking_db.parent.mkdir(parents=True, exist_ok=True)
 
-def clip_score(images, prompts) -> float:
-    """100 x similarite cosinus image/texte, moyenne sur toutes les images."""
-    import torch
-    from transformers import CLIPModel, CLIPProcessor
+    mlflow.set_tracking_uri(
+        f"sqlite:///{tracking_db.as_posix()}"
+    )
 
-    name = "openai/clip-vit-base-patch32"
-    model = CLIPModel.from_pretrained(name).eval()
-    processor = CLIPProcessor.from_pretrained(name)
-    scores = []
-    with torch.no_grad():
-        for img, prompt in zip(images, prompts, strict=True):
-            inputs = processor(text=[prompt], images=img, return_tensors="pt",
-                               padding=True, truncation=True)
-            out = model(**inputs)
-            sim = torch.nn.functional.cosine_similarity(out.image_embeds, out.text_embeds)
-            scores.append(100 * max(sim.item(), 0.0))
-    return float(np.mean(scores))
+    mlflow.set_experiment("diffusion-inference-optimization")
 
+    with mlflow.start_run(run_name=cfg["name"]):
 
-def lpips_score(images, refs) -> float:
-    """Distance perceptuelle moyenne a la baseline (0 = identiques)."""
-    import lpips
-    import torch
+        # Enregistrement des paramètres
+        params = {
+            key: str(value)
+            for key, value in cfg.items()
+            if value is not None
+        }
 
-    model = lpips.LPIPS(net="alex", verbose=False).eval()
+        mlflow.log_params(params)
 
-    def to_tensor(im):
-        a = np.array(im.convert("RGB"), dtype=np.float32) / 127.5 - 1.0
-        return torch.from_numpy(a).permute(2, 0, 1).unsqueeze(0)
+        # Enregistrement des métriques numériques
+        metrics = {}
 
-    with torch.no_grad():
-        return float(np.mean([model(to_tensor(a), to_tensor(b)).item()
-                              for a, b in zip(images, refs, strict=True)]))
+        for key, value in result.items():
+            if isinstance(value, (int, float)):
+                if value is not None:
+                    metrics[key] = float(value)
 
+        if metrics:
+            mlflow.log_metrics(metrics)
 
-def evaluate_images(images, prompts, refs=None) -> dict:
-    """CLIP score toujours ; LPIPS et SSIM seulement si des images de reference sont donnees."""
-    result = {"clip_score": clip_score(images, prompts)}
-    if refs:
-        result["lpips"] = lpips_score(images, refs)
-        result["ssim"] = float(np.mean([ssim_score(a, b) for a, b in zip(images, refs, strict=True)]))
-    return result
+        # Enregistrement des images comme artefacts
+        if images:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                temp_path = Path(temp_dir)
+
+                for index, image in enumerate(images):
+                    image_path = temp_path / f"image_{index:03d}.png"
+                    image.save(image_path)
+
+                mlflow.log_artifacts(
+                    temp_dir,
+                    artifact_path="generated_images",
+                )
+
+        print("Expérience enregistrée dans MLflow.")

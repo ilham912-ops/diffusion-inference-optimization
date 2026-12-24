@@ -12,3 +12,18 @@ outputs/
 .cache/
 .pytest_cache/
 .ruff_cache/
+# MLflow local database
+results/mlflow.db
+mlflow.db
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environnements
+.venv/
+venv/
+
+# Secrets
+.env
