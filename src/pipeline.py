@@ -43,32 +43,77 @@ def _set_attention(pipe, mode: str) -> None:
         pipe.enable_attention_slicing()
 
 
-def load_pipeline(cfg: dict):
-    """Construit le pipeline decrit par la configuration."""
+def _load_int8_unet(model_id: str, dtype):
+    """Charge un UNet quantifie en int8 (bitsandbytes) sur CUDA."""
+    from diffusers import BitsAndBytesConfig, UNet2DConditionModel
+
+    try:
+        import bitsandbytes  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "Le paquet 'bitsandbytes' est requis pour quantization: int8 sur GPU "
+            "(pip install bitsandbytes)."
+        ) from exc
+
+    bnb_cfg = BitsAndBytesConfig(load_in_8bit=True)
+    return UNet2DConditionModel.from_pretrained(
+        model_id,
+        subfolder="unet",
+        quantization_config=bnb_cfg,
+        torch_dtype=dtype,
+    )
+
+
+def load_pipeline(cfg: dict, enable_safety_checker: bool = False):
+    """Construit le pipeline decrit par la configuration.
+
+    `enable_safety_checker` reste False par defaut pour ne pas biaiser les
+    benchmarks (etape 4), et doit etre active (True) pour l'API et Gradio (etape 5).
+    """
     import torch
     from diffusers import StableDiffusionPipeline
 
     device = get_device(cfg["device"])
     dtype = getattr(torch, cfg["dtype"])
+    quant = cfg["quantization"]
     if device == "cpu" and cfg["dtype"] == "float16":
         raise ValueError("float16 n'est pas supporte sur CPU : utiliser float32 ou bfloat16")
-    if cfg["quantization"] != "none":
-        raise NotImplementedError("Quantification : a implementer a l'etape 4")
+    if quant not in {"none", "int8"}:
+        raise ValueError(f"Quantification non supportee : '{quant}' (attendu : 'none' ou 'int8')")
+
+    extra_kwargs = {}
+    if quant == "int8" and device == "cuda":
+        extra_kwargs["unet"] = _load_int8_unet(cfg["model"], dtype)
+    if not enable_safety_checker:
+        extra_kwargs["safety_checker"] = None
+        extra_kwargs["requires_safety_checker"] = False
 
     pipe = StableDiffusionPipeline.from_pretrained(
-        cfg["model"], torch_dtype=dtype, safety_checker=None, requires_safety_checker=False
+        cfg["model"],
+        torch_dtype=dtype,
+        **extra_kwargs,
     )
     _set_scheduler(pipe, cfg["scheduler"])
     if cfg["lora"] != "none":
         pipe.load_lora_weights(cfg["lora"])
         pipe.fuse_lora()
 
-    if cfg["cpu_offload"]:
+    if quant == "int8" and device == "cuda":
+        # Un UNet quantifie via bitsandbytes est deja place sur GPU : ne pas appeler pipe.to(device).
+        pipe.text_encoder.to(device)
+        pipe.vae.to(device)
+        if pipe.safety_checker is not None:
+            pipe.safety_checker.to(device)
+    elif cfg["cpu_offload"]:
         pipe.enable_model_cpu_offload()
     else:
         pipe.to(device)
 
     _set_attention(pipe, cfg["attention"])
+    if quant == "int8" and device == "cpu":
+        pipe.unet = torch.ao.quantization.quantize_dynamic(
+            pipe.unet, {torch.nn.Linear}, dtype=torch.qint8
+        )
     if cfg["vae_slicing"]:
         pipe.enable_vae_slicing()
     if cfg["compile"]:
@@ -78,16 +123,26 @@ def load_pipeline(cfg: dict):
     return pipe
 
 
-def generate(pipe, prompt: str, cfg: dict, seed: int):
-    """Genere une image de facon reproductible (meme seed = meme bruit initial)."""
+def generate_with_safety(pipe, prompt: str, cfg: dict, seed: int):
+    """Genere une image et retourne `(image, nsfw_content_detected)`."""
     import torch
+
     device = get_device(cfg["device"])
     gen = torch.Generator(device="cuda" if device == "cuda" else "cpu").manual_seed(seed)
-    return pipe(
+    out = pipe(
         prompt,
         num_inference_steps=cfg["steps"],
         guidance_scale=cfg["guidance_scale"],
         height=cfg["height"],
         width=cfg["width"],
         generator=gen,
-    ).images[0]
+    )
+    nsfw_flags = getattr(out, "nsfw_content_detected", None)
+    nsfw_detected = bool(nsfw_flags and nsfw_flags[0])
+    return out.images[0], nsfw_detected
+
+
+def generate(pipe, prompt: str, cfg: dict, seed: int):
+    """Genere une image de facon reproductible (meme seed = meme bruit initial)."""
+    img, _ = generate_with_safety(pipe, prompt, cfg, seed)
+    return img

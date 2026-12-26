@@ -1,61 +1,73 @@
-"""Execute une ou plusieurs configurations et ajoute les resultats a results/metrics.csv.
-
-Exemple : python -m src.run_experiments --configs configs/baseline.yaml --n-prompts 10
-(Le suivi MLflow sera ajoute a l'etape 3.)
-"""
+"""Mesure de la latence, du debit et de la memoire."""
 from __future__ import annotations
 
-import argparse
-import csv
-import gc
-from datetime import datetime
+import statistics
+import time
 from pathlib import Path
 
-from src.benchmark import run_benchmark
-from src.pipeline import load_pipeline
-from src.utils import ROOT, load_config, load_prompts
-
-FIELDS = ["timestamp", "config", "n_images", "latency_mean_s", "latency_p95_s", "latency_std_s",
-          "throughput_img_s", "peak_vram_gb", "peak_ram_gb"]
+from src.pipeline import generate
+from src.utils import get_device, percentile
 
 
-def append_row(csv_path: str | Path, result: dict) -> None:
-    csv_path = Path(csv_path)
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    new = not csv_path.exists()
-    row = {"timestamp": datetime.now().isoformat(timespec="seconds"), **result}
-    with open(csv_path, "a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        if new:
-            w.writeheader()
-        w.writerow(row)
+def compute_latency_stats(times: list[float]) -> dict:
+    mean = statistics.fmean(times)
+    return {
+        "latency_mean_s": mean,
+        "latency_p95_s": percentile(times, 95),
+        "latency_std_s": statistics.pstdev(times),
+        "throughput_img_s": 1.0 / mean,
+    }
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--configs", nargs="+", required=True)
-    ap.add_argument("--n-prompts", type=int, default=None)
-    ap.add_argument("--out", default=str(ROOT / "results"))
-    args = ap.parse_args()
-    out = Path(args.out)
-
-    for path in args.configs:
-        cfg = load_config(path)
-        if args.n_prompts:
-            cfg["n_prompts"] = args.n_prompts
-        print(f"=== {cfg['name']} ({cfg['n_prompts']} prompts) ===")
-        pipe = load_pipeline(cfg)
-        result, _ = run_benchmark(pipe, cfg, load_prompts(n=cfg["n_prompts"]), save_dir=out / "images")
-        append_row(out / "metrics.csv", result)
-        print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in result.items()})
-        del pipe
-        gc.collect()
+def peak_ram_gb() -> float:
+    """RAM maximale du processus (Linux/Colab : ru_maxrss en Ko ; Windows : psutil)."""
+    try:
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+    except ImportError:
         try:
-            import torch
-            torch.cuda.empty_cache()
+            import psutil
+            return psutil.Process().memory_info().rss / 1e9
         except ImportError:
-            pass
+            return float("nan")
 
 
-if __name__ == "__main__":
-    main()
+def run_benchmark(pipe, cfg: dict, prompts: list[str], save_dir: str | Path | None = None):
+    """Warm-up, puis mesure sur chaque prompt (seed = seed_base + index).
+
+    Retourne (resultats, images).
+    """
+    import torch
+
+    cuda = get_device(cfg["device"]) == "cuda"
+    for _ in range(cfg["warmup_runs"]):
+        generate(pipe, prompts[0], cfg, seed=10_000)
+
+    if cuda:
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+
+    out_dir = None
+    if save_dir:
+        out_dir = Path(save_dir) / cfg["name"]
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    times, images = [], []
+    for i, prompt in enumerate(prompts):
+        t0 = time.perf_counter()
+        img = generate(pipe, prompt, cfg, seed=cfg["seed_base"] + i)
+        if cuda:
+            torch.cuda.synchronize()
+        times.append(time.perf_counter() - t0)
+        images.append(img)
+        if out_dir:
+            img.save(out_dir / f"{i:03d}.png")
+
+    result = {
+        "config": cfg["name"],
+        "n_images": len(prompts),
+        **compute_latency_stats(times),
+        "peak_vram_gb": torch.cuda.max_memory_allocated() / 1e9 if cuda else None,
+        "peak_ram_gb": peak_ram_gb(),
+    }
+    return result, images

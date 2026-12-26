@@ -1,55 +1,55 @@
-"""Metriques de qualite : CLIP score, LPIPS, SSIM (calculees sur CPU pour ne pas fausser la VRAM)."""
+"""Suivi des experiences avec MLflow (base SQLite locale dans results/mlflow.db)."""
 from __future__ import annotations
 
-import numpy as np
+import math
+import platform
+from importlib.metadata import PackageNotFoundError, version
+
+import mlflow
+
+from src.utils import ROOT
+
+DB_PATH = ROOT / "results" / "mlflow.db"
+TRACKING_URI = f"sqlite:///{DB_PATH.as_posix()}"
+EXPERIMENT = "diffusion-inference"
 
 
-def ssim_score(img, ref) -> float:
-    """Similarite structurelle entre deux images PIL de meme taille (1 = identiques)."""
-    from skimage.metrics import structural_similarity
-    a, b = np.asarray(img.convert("RGB")), np.asarray(ref.convert("RGB"))
-    return float(structural_similarity(a, b, channel_axis=2, data_range=255))
+def _version(pkg: str) -> str:
+    try:
+        return version(pkg)
+    except PackageNotFoundError:
+        return "absent"
 
 
-def clip_score(images, prompts) -> float:
-    """100 x similarite cosinus image/texte, moyenne sur toutes les images."""
-    import torch
-    from transformers import CLIPModel, CLIPProcessor
-
-    name = "openai/clip-vit-base-patch32"
-    model = CLIPModel.from_pretrained(name).eval()
-    processor = CLIPProcessor.from_pretrained(name)
-    scores = []
-    with torch.no_grad():
-        for img, prompt in zip(images, prompts, strict=True):
-            inputs = processor(text=[prompt], images=img, return_tensors="pt",
-                               padding=True, truncation=True)
-            out = model(**inputs)
-            sim = torch.nn.functional.cosine_similarity(out.image_embeds, out.text_embeds)
-            scores.append(100 * max(sim.item(), 0.0))
-    return float(np.mean(scores))
+def _gpu_name() -> str:
+    try:
+        import torch
+        return torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        return "cpu"
 
 
-def lpips_score(images, refs) -> float:
-    """Distance perceptuelle moyenne a la baseline (0 = identiques)."""
-    import lpips
-    import torch
-
-    model = lpips.LPIPS(net="alex", verbose=False).eval()
-
-    def to_tensor(im):
-        a = np.array(im.convert("RGB"), dtype=np.float32) / 127.5 - 1.0
-        return torch.from_numpy(a).permute(2, 0, 1).unsqueeze(0)
-
-    with torch.no_grad():
-        return float(np.mean([model(to_tensor(a), to_tensor(b)).item()
-                              for a, b in zip(images, refs, strict=True)]))
+def make_grid(images, cols: int = 4, size: int = 256):
+    from PIL import Image
+    images = images[:8]
+    rows = math.ceil(len(images) / cols)
+    grid = Image.new("RGB", (cols * size, rows * size), "white")
+    for i, im in enumerate(images):
+        grid.paste(im.resize((size, size)), ((i % cols) * size, (i // cols) * size))
+    return grid
 
 
-def evaluate_images(images, prompts, refs=None) -> dict:
-    """CLIP score toujours ; LPIPS et SSIM seulement si des images de reference sont donnees."""
-    result = {"clip_score": clip_score(images, prompts)}
-    if refs:
-        result["lpips"] = lpips_score(images, refs)
-        result["ssim"] = float(np.mean([ssim_score(a, b) for a, b in zip(images, refs, strict=True)]))
-    return result
+def log_run(cfg: dict, metrics: dict, images) -> str:
+    """Enregistre parametres, metriques, config et grille d'images. Retourne l'id du run."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    mlflow.set_tracking_uri(TRACKING_URI)
+    mlflow.set_experiment(EXPERIMENT)
+    with mlflow.start_run(run_name=cfg["name"]) as run:
+        mlflow.log_params(cfg)
+        mlflow.set_tags({"gpu": _gpu_name(), "python": platform.python_version(),
+                         "torch": _version("torch"), "diffusers": _version("diffusers")})
+        mlflow.log_metrics({k: float(v) for k, v in metrics.items()
+                            if isinstance(v, (int, float)) and not math.isnan(v)})
+        mlflow.log_dict(cfg, "config.yaml")
+        mlflow.log_image(make_grid(images), "grid.png")
+        return run.info.run_id
