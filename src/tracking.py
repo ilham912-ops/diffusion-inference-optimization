@@ -31,6 +31,7 @@ def _gpu_name() -> str:
 
 def make_grid(images, cols: int = 4, size: int = 256):
     from PIL import Image
+
     images = images[:8]
     rows = math.ceil(len(images) / cols)
     grid = Image.new("RGB", (cols * size, rows * size), "white")
@@ -39,17 +40,29 @@ def make_grid(images, cols: int = 4, size: int = 256):
     return grid
 
 
-def log_run(cfg: dict, metrics: dict, images) -> str:
+def log_run(cfg: dict, metrics: dict, images=None) -> str:
     """Enregistre parametres, metriques, config et grille d'images. Retourne l'id du run."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     mlflow.set_tracking_uri(TRACKING_URI)
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=cfg["name"]) as run:
-        mlflow.log_params(cfg)
-        mlflow.set_tags({"gpu": _gpu_name(), "python": platform.python_version(),
-                         "torch": _version("torch"), "diffusers": _version("diffusers")})
-        mlflow.log_metrics({k: float(v) for k, v in metrics.items()
-                            if isinstance(v, (int, float)) and not math.isnan(v)})
+        params = {k: str(v) for k, v in cfg.items() if v is not None}
+        if params:
+            mlflow.log_params(params)
+        mlflow.set_tags({
+            "gpu": _gpu_name(),
+            "python": platform.python_version(),
+            "torch": _version("torch"),
+            "diffusers": _version("diffusers"),
+        })
+        clean_metrics = {
+            k: float(v)
+            for k, v in metrics.items()
+            if isinstance(v, (int, float)) and not math.isnan(v)
+        }
+        if clean_metrics:
+            mlflow.log_metrics(clean_metrics)
         mlflow.log_dict(cfg, "config.yaml")
-        mlflow.log_image(make_grid(images), "grid.png")
+        if images:
+            mlflow.log_image(make_grid(images), "grid.png")
         return run.info.run_id

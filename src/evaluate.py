@@ -1,7 +1,11 @@
-"""Etape 3 : benchmark + qualite + MLflow pour une configuration."""
+
+"""Benchmark, évaluation de qualité et suivi MLflow."""
+
 from __future__ import annotations
 
 import gc
+
+from PIL import Image
 
 from src.benchmark import run_benchmark
 from src.metrics import evaluate_images
@@ -10,28 +14,87 @@ from src.tracking import log_run
 from src.utils import ROOT, load_config, load_prompts
 
 
-def run_experiment(name: str, n_prompts: int = 10) -> dict:
-    """Lancer 'baseline' en premier : ses images servent de reference a LPIPS et SSIM."""
-    import torch
-    from PIL import Image
+def run_experiment(
+    name: str,
+    n_prompts: int = 10,
+) -> dict:
+    """Exécute une expérience et enregistre ses résultats."""
 
-    cfg = load_config(ROOT / "configs" / f"{name}.yaml")
+    import torch
+
+    if n_prompts <= 0:
+        raise ValueError(
+            "Le nombre de prompts doit être positif."
+        )
+
+    config_path = ROOT / "configs" / f"{name}.yaml"
+
+    if not config_path.exists():
+        raise FileNotFoundError(
+            f"Configuration introuvable : {config_path}"
+        )
+
+    cfg = load_config(config_path)
     cfg["n_prompts"] = n_prompts
+
     prompts = load_prompts(n=n_prompts)
 
     refs = None
-    if name != "baseline":
-        paths = [ROOT / "results" / "images" / "baseline" / f"{i:03d}.png" for i in range(n_prompts)]
-        if not all(p.exists() for p in paths):
-            raise FileNotFoundError("Lancez d'abord run_experiment('baseline') avec le meme n_prompts")
-        refs = [Image.open(p).convert("RGB") for p in paths]
 
-    pipe = load_pipeline(cfg)
-    result, images = run_benchmark(pipe, cfg, prompts, save_dir=ROOT / "results" / "images")
-    del pipe
-    gc.collect()
-    torch.cuda.empty_cache()
+    try:
+        # La baseline sert de référence pour LPIPS et SSIM.
+        if name != "baseline":
+            baseline_dir = (
+                ROOT / "results" / "images" / "baseline"
+            )
 
-    result.update(evaluate_images(images, prompts, refs))
-    log_run(cfg, result, images)
-    return result
+            paths = [
+                baseline_dir / f"{index:03d}.png"
+                for index in range(n_prompts)
+            ]
+
+            if not all(path.exists() for path in paths):
+                raise FileNotFoundError(
+                    "Les images de référence sont absentes. "
+                    "Exécutez d'abord la baseline avec "
+                    "le même nombre de prompts."
+                )
+
+            refs = [
+                Image.open(path).convert("RGB")
+                for path in paths
+            ]
+
+        pipe = load_pipeline(cfg)
+
+        try:
+            result, images = run_benchmark(
+                pipe,
+                cfg,
+                prompts,
+                save_dir=ROOT / "results" / "images",
+            )
+
+        finally:
+            del pipe
+            gc.collect()
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        quality_metrics = evaluate_images(
+            images,
+            prompts,
+            refs,
+        )
+
+        result.update(quality_metrics)
+
+        log_run(cfg, result, images)
+
+        return result
+
+    finally:
+        if refs is not None:
+            for ref in refs:
+                ref.close()

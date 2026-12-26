@@ -11,6 +11,7 @@ from src.utils import get_device
 
 
 def _set_scheduler(pipe, name: str) -> None:
+    """Configure le scheduler du pipeline."""
     if name == "default":
         return
     from diffusers import (
@@ -19,17 +20,22 @@ def _set_scheduler(pipe, name: str) -> None:
         LCMScheduler,
         UniPCMultistepScheduler,
     )
-    classes = {
+
+    schedulers = {
         "dpmpp_2m": DPMSolverMultistepScheduler,
         "unipc": UniPCMultistepScheduler,
         "euler_a": EulerAncestralDiscreteScheduler,
         "lcm": LCMScheduler,
     }
-    pipe.scheduler = classes[name].from_config(pipe.scheduler.config)
+    if name not in schedulers:
+        raise ValueError(f"Scheduler inconnu : {name}")
+    pipe.scheduler = schedulers[name].from_config(pipe.scheduler.config)
 
 
 def _set_attention(pipe, mode: str) -> None:
+    """Configure le mecanisme d'attention."""
     from diffusers.models.attention_processor import AttnProcessor, AttnProcessor2_0
+
     if mode == "default":
         pipe.unet.set_attn_processor(AttnProcessor())
         pipe.vae.set_attn_processor(AttnProcessor())
@@ -41,6 +47,8 @@ def _set_attention(pipe, mode: str) -> None:
     elif mode == "slicing":
         pipe.unet.set_attn_processor(AttnProcessor())
         pipe.enable_attention_slicing()
+    else:
+        raise ValueError(f"Mode d'attention inconnu : {mode}")
 
 
 def _load_int8_unet(model_id: str, dtype):
@@ -73,10 +81,14 @@ def load_pipeline(cfg: dict, enable_safety_checker: bool = False):
     import torch
     from diffusers import StableDiffusionPipeline
 
-    device = get_device(cfg["device"])
-    dtype = getattr(torch, cfg["dtype"])
+    device = str(get_device(cfg["device"]))
+    dtype_name = cfg["dtype"]
+    if not hasattr(torch, dtype_name):
+        raise ValueError(f"Type PyTorch inconnu : {dtype_name}")
+    dtype = getattr(torch, dtype_name)
+
     quant = cfg["quantization"]
-    if device == "cpu" and cfg["dtype"] == "float16":
+    if device == "cpu" and dtype == torch.float16:
         raise ValueError("float16 n'est pas supporte sur CPU : utiliser float32 ou bfloat16")
     if quant not in {"none", "int8"}:
         raise ValueError(f"Quantification non supportee : '{quant}' (attendu : 'none' ou 'int8')")
@@ -105,6 +117,8 @@ def load_pipeline(cfg: dict, enable_safety_checker: bool = False):
         if pipe.safety_checker is not None:
             pipe.safety_checker.to(device)
     elif cfg["cpu_offload"]:
+        if device == "cpu":
+            raise ValueError("cpu_offload necessite un GPU CUDA.")
         pipe.enable_model_cpu_offload()
     else:
         pipe.to(device)
@@ -127,16 +141,20 @@ def generate_with_safety(pipe, prompt: str, cfg: dict, seed: int):
     """Genere une image et retourne `(image, nsfw_content_detected)`."""
     import torch
 
-    device = get_device(cfg["device"])
-    gen = torch.Generator(device="cuda" if device == "cuda" else "cpu").manual_seed(seed)
-    out = pipe(
-        prompt,
-        num_inference_steps=cfg["steps"],
-        guidance_scale=cfg["guidance_scale"],
-        height=cfg["height"],
-        width=cfg["width"],
-        generator=gen,
-    )
+    device = str(get_device(cfg["device"]))
+    gen_device = "cuda" if device.startswith("cuda") else "cpu"
+    generator = torch.Generator(device=gen_device).manual_seed(seed)
+
+    with torch.inference_mode():
+        out = pipe(
+            prompt,
+            num_inference_steps=cfg["steps"],
+            guidance_scale=cfg["guidance_scale"],
+            height=cfg["height"],
+            width=cfg["width"],
+            generator=generator,
+        )
+
     nsfw_flags = getattr(out, "nsfw_content_detected", None)
     nsfw_detected = bool(nsfw_flags and nsfw_flags[0])
     return out.images[0], nsfw_detected

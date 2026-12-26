@@ -1,5 +1,5 @@
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
 .env
@@ -12,3 +12,5 @@ outputs/
 .cache/
 .pytest_cache/
 .ruff_cache/
+results/mlflow_local.db
+results/mlflow.db.bak
