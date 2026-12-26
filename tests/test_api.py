@@ -6,6 +6,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -97,6 +98,8 @@ def test_generate_blank_prompt():
 
 
 def test_load_pipeline_safety_checker_toggle():
+    pytest.importorskip("torch")
+    pytest.importorskip("diffusers")
     captured_kwargs = []
 
     class _FakePipe:
