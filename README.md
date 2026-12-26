@@ -111,6 +111,7 @@ Une seule variable change par expérience (sauf la configuration `combined`).
 | Fichier | Technique | Idée |
 |---|---|---|
 | `baseline.yaml` | fp32, 50 steps, scheduler par défaut | Référence |
+| `baseline_25.yaml` | fp32, 25 steps, scheduler par défaut | Isole l'effet du nombre de steps (`50 → 25`) |
 | `baseline_cpu.yaml` | idem, 384 px, 10 prompts | Référence sans GPU |
 | `fp16.yaml` | float16 | Moins de mémoire, calcul plus rapide (GPU T4) |
 | `bf16.yaml` | bfloat16 | Idem, pour GPU récents (A100, L4) ou CPU |
@@ -135,31 +136,107 @@ Chaque configuration correspond à un *run* contenant :
 - **métriques** : latence, mémoire, CLIP score, LPIPS, SSIM ;
 - **artefacts** : grille d'images, fichier de configuration, tableau CSV.
 
+## Lancer la démo (Étape 5 : Gradio, FastAPI, MLflow)
+
+Le filtre de contenu **`safety_checker`** est **activé par défaut** pour la démo (`ENABLE_SAFETY_CHECKER=1`). Il reste désactivé pendant les benchmarks (`load_pipeline(..., enable_safety_checker=False)`) afin de ne pas biaiser les mesures de performance.
+
+### Option A : avec Docker (recommandé pour reproduire la démo)
+
+Prérequis : Docker Desktop démarré.
+
+```bash
+docker compose up --build
+```
+
+Une fois les conteneurs démarrés :
+
+| Service | URL | Description |
+|---|---|---|
+| Interface Gradio | http://localhost:7860 | Génération simple et comparaison côte à côte |
+| API FastAPI (Swagger) | http://localhost:8000/docs | Routes `GET /health`, `GET /configs`, `POST /generate` |
+| MLflow UI | http://localhost:5000 | Consultation des runs stockés dans `results/mlflow.db` |
+
+> **Note matériel :** l'image Docker utilise PyTorch CPU par défaut pour rester légère et portable (bascule automatique `float16 → float32` sur CPU). Pour activer un build CUDA : `docker build --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 .`. Le premier appel télécharge les poids Stable Diffusion 1.5 dans le volume persistant `hf_cache`.
+
+### Option B : en local (sans Docker)
+
+```bash
+# 1. API FastAPI
+uvicorn api.main:app --reload --port 8000
+
+# 2. Interface Gradio (dans un second terminal)
+python app/gradio_app.py
+
+# 3. Interface MLflow (dans un troisième terminal)
+mlflow ui --backend-store-uri sqlite:///results/mlflow.db --port 5000
+```
+
+Exemple d'appel API :
+
+```bash
+curl -X POST http://localhost:8000/generate \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "A misty mountain valley at dawn", "config": "baseline_cpu", "seed": 42}'
+```
+
 ## Résultats
 
-*À compléter après les expériences (étapes 3 et 4).*
+Expériences exécutées sur **Google Colab (Tesla T4, 15 Go VRAM)** avec le même modèle (`stable-diffusion-v1-5`), **`N = 10` prompts fixes** et les mêmes seeds (`seed_base + i`). Reproductible via `python -m src.analyze`.
 
-| Configuration | Latence moy. (s) | p95 (s) | Mémoire (Go) | CLIP score | LPIPS | Gain |
-|---|---|---|---|---|---|---|
-| baseline | | | | | | 1.0x |
-| bf16 | | | | | | |
-| sdpa | | | | | | |
-| fast_scheduler | | | | | | |
-| compile | | | | | | |
-| int8 | | | | | | |
-| lcm | | | | | | |
-| combined | | | | | | |
+| Configuration | Précision | Steps | Scheduler | Attention | Latence moy. (s) | p95 (s) | Débit (img/s) | VRAM (Go) | ΔVRAM | Gain × | CLIP | LPIPS | SSIM |
+|---|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `baseline` | float32 | 50 | default | default | 33.40 | 35.02 | 0.030 | 6.56 | +0.0% | **1.00×** | 33.37 | — | — |
+| `int8` | float32 | 50 | default | default | 28.02 | 28.35 | 0.036 | 5.74 | -12.6% | **1.19×** | 33.34 | 0.0649 | 0.9059 |
+| `compile` | float32 | 50 | default | default | 27.62 | 27.77 | 0.036 | 6.54 | -0.3% | **1.21×** | 33.37 | ~0.0000 | 1.0000 |
+| `sdpa` | float32 | 50 | default | sdpa | 24.31 | 24.93 | 0.041 | 5.11 | -22.2% | **1.37×** | 33.37 | ~0.0000 | 1.0000 |
+| `int8_fp16` | float16 | 50 | default | default | 15.71 | 15.95 | 0.064 | 3.03 | -53.9% | **2.13×** | 33.51 | 0.0602 | 0.9084 |
+| `baseline_25` | float32 | 25 | default | default | 14.22 | 14.44 | 0.070 | 6.57 | +0.0% | **2.35×** | 33.76 | 0.1556 | 0.8084 |
+| `fast_scheduler` | float32 | 25 | dpmpp_2m | default | 13.59 | 13.69 | 0.074 | 6.57 | +0.0% | **2.46×** | 33.38 | 0.1447 | 0.8029 |
+| `fp16` | float16 | 50 | default | default | 12.54 | 13.29 | 0.080 | 3.30 | -49.8% | **2.66×** | 33.42 | 0.0010 | 0.9973 |
+| `combined_no_compile` | float16 | 25 | dpmpp_2m | sdpa | 3.99 | 4.03 | 0.251 | 2.81 | -57.3% | **8.37×** | 33.31 | 0.1443 | 0.8037 |
+| `combined` | float16 | 25 | dpmpp_2m | sdpa | 3.44 | 3.48 | 0.291 | 2.81 | -57.3% | **9.72×** | 33.38 | 0.1442 | 0.8039 |
+| `lcm` | float32 | 4 | lcm | default | 1.64 | 1.65 | 0.610 | 5.71 | -13.1% | **20.38×** | 32.31 | 0.6170 | 0.3089 |
 
-Les graphiques (courbe de Pareto vitesse/qualité, barres latence et mémoire) sont dans `results/plots/`.
+Les graphiques et la grille d'images sont générés dans `results/plots/` :
+- **Courbe de Pareto vitesse / qualité** : `results/plots/pareto_vitesse_qualite.png`
+- **Latence et VRAM** : `results/plots/latence_vram_barres.png`
+- **Grille comparative (mêmes prompts et seeds)** : `results/plots/grille_images.png`
+
+### Verdict des hypothèses (Étape 4)
+
+- **`fp16` — Confirmée** : **2,66×** plus rapide, VRAM **−49,8 %** (`6,56 → 3,30 Go`), perte négligeable (`LPIPS = 0,0010`, `SSIM = 0,9973`, `ΔCLIP = +0,05`).
+- **`sdpa` — Confirmée** : **1,37×** plus rapide, VRAM **−22,2 %** (`6,56 → 5,11 Go`), sorties quasiment identiques à la baseline (`LPIPS = 3,6e-7`, `SSIM = 0,999998`).
+- **Steps vs scheduler (`baseline_25` vs `fast_scheduler`) — Nuancée** : la réduction `50 → 25` steps explique l'essentiel du gain de vitesse (**2,35×**). À 25 steps constants, `dpmpp_2m` n'apporte que **1,05×** de vitesse supplémentaire (`14,22 → 13,59 s`), mais rapproche légèrement les images de la baseline (`LPIPS : 0,1556 → 0,1447`).
+- **`torch.compile` — Confirmée sous réserve d'amortissement** : **1,21×** vs `baseline` (warm-up `230,3 s` → rentable dès **~40 images**) et **1,16×** vs `combined_no_compile` (warm-up `147,1 s` → rentable dès **~265 images**).
+- **`int8` — Rejetée pour la vitesse face à `fp16`** : `int8` (`fp32`) accélère modestement (**1,19×**, VRAM **−12,6 %**). En `float16`, `int8_fp16` est **plus lent que `fp16`** (`15,71 s` vs `12,54 s`, soit **0,80×**) à cause du coût de déquantification sur T4, pour seulement `0,27 Go` de VRAM gagnés et une dégradation visible (`LPIPS = 0,0602`, `SSIM = 0,9084`).
+- **`lcm` — Confirmée sur la vitesse, compromis fort sur la fidélité** : **20,38×** plus rapide (`1,64 s`), mais forte dérive de composition (`LPIPS = 0,6170`, `SSIM = 0,3089`, `ΔCLIP = −1,05`).
+- **`combined` — Confirmée** : **9,72×** plus rapide (`3,44 s`), VRAM minimale (**2,81 Go, −57,3 %**) et CLIP score préservé (`33,38` vs `33,37`).
+
+### Limites méthodologiques (Étape 6)
+
+- **Taille de l'échantillon (FID non fiable)** : même les **40 prompts** complets (et a fortiori `N = 10` sur cette série) sont très insuffisants pour estimer un **FID** statistiquement fiable (qui requiert typiquement des milliers d'images).
+- **Interprétation de LPIPS et SSIM** : ces métriques mesurent l'**écart à la baseline** et **non la qualité absolue**. Une image esthétiquement réussie mais composée différemment (ex. `baseline_25`, `lcm`) obtient un LPIPS élevé et un SSIM bas.
+- **Bruit statistique sur CLIP** : à `N = 10`, un écart de `±0,3–0,4` point (ex. `baseline_25` à `33,76` vs `baseline` à `33,37`) peut relever de la variance d'échantillonnage.
+- **Environnement partagé & coût fixe** : les temps mesurés sur Colab T4 peuvent varier selon la charge matérielle partagée ; `torch.compile` n'est rentable que sur des lots dépassant le seuil d'amortissement.
+
+### Recommandations par usage
+
+| Cas d'usage | Configuration recommandée | Justification |
+|---|---|---|
+| **Référence qualité maximale** | `fp16` (+ `sdpa`) | Quasi indiscernable de `baseline` (`LPIPS ≤ 0,001`), VRAM divisée par 2, démarrage instantané |
+| **Démo interactive / API (faible volume)** | `combined_no_compile` | **8,37×** plus rapide (`3,99 s`), VRAM minimale (`2,81 Go`), aucun coût de compilation |
+| **Production par lots (≥ 265 images)** | `combined` | **9,72×** plus rapide (`3,44 s`), VRAM minimale (`2,81 Go`), warm-up amorti |
+| **Prototypage ultra-rapide / aperçus** | `lcm` | **20,38×** plus rapide (`1,64 s`), acceptable si la fidélité stricte au prompt n'est pas critique |
+| **GPU très contraint en VRAM** | `combined_no_compile` | Plus basse consommation mesurée (**2,81 Go**), préférable à `int8_fp16` (`3,03 Go`, plus lent) |
 
 ## Avancement
 
 - [x] **Étape 1 : Cadrage** : dépôt, structure, 40 prompts, configurations YAML, tests, CI
-- [ ] Étape 2 : Baseline (code et notebook Colab prêts : `pipeline.py`, `benchmark.py`, `colab_01_baseline.ipynb` ; reste à exécuter et noter les résultats)
-- [ ] Étape 3 : Mesure (benchmark, métriques de qualité, MLflow)
-- [ ] Étape 4 : Optimisations (une par une, puis combinées)
-- [ ] Étape 5 : Application (FastAPI, Gradio, Docker)
-- [ ] Étape 6 : Analyse des résultats
+- [x] **Étape 2 : Baseline** : pipeline Diffusers, première génération, première mesure
+- [x] **Étape 3 : Mesure** : benchmark, métriques de qualité, MLflow (`baseline`, `fp16` sur Tesla T4)
+- [x] **Étape 4 : Optimisations** : 11 configurations exécutées sur Tesla T4 (`baseline`, `fp16`, `sdpa`, `baseline_25`, `fast_scheduler`, `compile`, `int8`, `int8_fp16`, `lcm`, `combined_no_compile`, `combined`)
+- [x] **Étape 5 : Application** : API FastAPI, interface Gradio (comparaison côte à côte, `safety_checker` activé), Docker Compose, README
+- [x] **Étape 6 : Analyse des résultats** : tableau comparatif, courbe de Pareto, barres latence/VRAM, grille d'images (`src/analyze.py`), limites et recommandations
 - [ ] Étape 7 : Finalisation (rapport, présentation, tag `v1.0`)
 
 ## Équipe

@@ -1,0 +1,19 @@
+# Baseline a 25 steps (separe l'effet du nombre de steps de celui du scheduler DPM++ 2M)
+name: baseline_25
+model: stable-diffusion-v1-5/stable-diffusion-v1-5
+device: auto            # auto | cpu | cuda
+dtype: float32               # float32 | float16 | bfloat16
+steps: 25
+scheduler: default           # default | dpmpp_2m | unipc | euler_a | lcm
+guidance_scale: 7.5
+height: 512
+width: 512
+attention: default           # default (attention classique, SANS SDPA) | sdpa | xformers | slicing
+compile: false
+quantization: none        # none | int8
+lora: none                # none | latent-consistency/lcm-lora-sdv1-5
+vae_slicing: false
+cpu_offload: false
+seed_base: 0
+n_prompts: 10           # aligne avec les runs existants (baseline, fp16)
+warmup_runs: 1
